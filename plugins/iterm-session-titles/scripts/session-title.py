@@ -11,6 +11,10 @@ generic and ANTHROPIC_API_KEY is set, ask Haiku for a better one from the first 
 prompts + Claude's replies, cached per session (regenerated at most at REGEN_AT turns).
 Disable with CLAUDE_TITLE_SMART=0.
 
+No ai-title at all (CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 also stops Claude Code from
+generating one): ask Haiku from the first prompt onward (NO_TITLE_REGEN_AT), or, with no
+API key / smart titles off / API failure, use the first few words of the first prompt.
+
 Tickets = JIRA keys mentioned in user prompts, or returned by a JIRA create
 (Atlassian MCP createJiraIssue, or a Bash command that looks like a jira create).
 Leaves user-chosen names (/rename) alone. Emits nothing when there's no change.
@@ -31,6 +35,8 @@ OVERRIDABLE_SOURCES = {None, "", "derived", "auto", "hook"}
 SMART = os.environ.get("CLAUDE_TITLE_SMART", "1") != "0"
 MODEL = os.environ.get("CLAUDE_TITLE_MODEL", "claude-haiku-5-5")
 REGEN_AT = (2, 6)  # user-turn counts at which to (re)generate a smart title
+NO_TITLE_REGEN_AT = (1, 2, 6)  # same, when Claude Code wrote no ai-title at all
+FALLBACK_WORDS = 6
 API_TIMEOUT = 6
 MAX_WORDS = 8
 GENERIC_RE = re.compile(
@@ -170,6 +176,16 @@ def generate(prompts, replies):
     return title[:80] or None
 
 
+def prompt_gist(prompts):
+    """Offline fallback: first few words of the first prompt, URLs and markup stripped."""
+    for p in prompts:
+        words = re.sub(r"[`*#>\[\]()<>\"]", " ", URL_RE.sub(" ", p)).split()
+        if words:
+            gist = " ".join(words[:FALLBACK_WORDS]).rstrip(" .,:;!?")
+            return gist[:1].upper() + gist[1:80]
+    return None
+
+
 def smart_title(session_id, ai_title, prompts, replies):
     cache = CACHE_DIR / f"{session_id}.json"
     try:
@@ -177,8 +193,8 @@ def smart_title(session_id, ai_title, prompts, replies):
     except (OSError, ValueError):
         cached = {}
     turns = len(prompts)
-    due = [t for t in REGEN_AT if turns >= t]
-    if not due or not replies:
+    due = [t for t in (REGEN_AT if ai_title else NO_TITLE_REGEN_AT) if turns >= t]
+    if not due or (ai_title and not replies):
         return cached.get("title")
     if cached.get("title") and cached.get("at", 0) >= due[-1]:
         return cached["title"]
@@ -199,12 +215,17 @@ def main():
     if name_source(session_id) not in OVERRIDABLE_SOURCES:
         return
     ai_title, keys, prompts, replies = scan(data.get("transcript_path", ""), data.get("prompt", ""))
-    # Without a gist yet (first prompt), stay out of the way so Claude still generates one.
-    if not ai_title:
+    if ai_title:
+        gist = ai_title
+        if SMART and session_id and looks_generic(ai_title, prompts):
+            gist = smart_title(session_id, ai_title, prompts, replies) or ai_title
+    elif not os.environ.get("CLAUDE_CODE_DISABLE_TERMINAL_TITLE"):
+        # First prompt with Claude Code titling on: stay out of the way so it still generates one.
         return
-    gist = ai_title
-    if SMART and session_id and looks_generic(ai_title, prompts):
-        gist = smart_title(session_id, ai_title, prompts, replies) or ai_title
+    else:
+        gist = (SMART and session_id and smart_title(session_id, None, prompts, replies)) or prompt_gist(prompts)
+        if not gist:
+            return
     title = f"{gist} [{', '.join(keys)}]" if keys else gist
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title}}))
 

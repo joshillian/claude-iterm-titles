@@ -30,6 +30,10 @@ Claude Code's title is generated from the first prompt only, so a session opened
 - Model override: `CLAUDE_TITLE_MODEL` (default `claude-haiku-5-5`)
 - Cost: about 1K input tokens, at most twice per generic session
 
+## With `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`
+
+That setting stops Claude Code from setting the tab title, and it also stops it generating its own session title, so there's nothing to build on. In that case the hook makes the title itself: Haiku names the session from the first prompt (refined at the 2nd and 6th, if `ANTHROPIC_API_KEY` is set and smart titles are on), otherwise the first few words of the first prompt are used.
+
 ## Caveat
 
 Reads undocumented Claude Code internals (`~/.claude/sessions/*.json`, `ai-title` transcript entries). A Claude Code update may break it.
